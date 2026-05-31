@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>温泉発掘大作戦 試作版</title>
+<style>
+body {
+  margin: 0;
+  background: #111827;
+  color: white;
+  font-family: sans-serif;
+  display: flex;
+  justify-content: center;
+  padding: 16px;
+}
+
+.game {
+  width: 520px;
+  background: #1f2937;
+  border-radius: 16px;
+  padding: 16px;
+}
+
+h1 {
+  text-align: center;
+  margin: 0 0 10px;
+}
+
+.status {
+  background: #111827;
+  padding: 10px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+
+.bar-wrap {
+  background: #374151;
+  height: 18px;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.bar {
+  height: 100%;
+  width: 0%;
+  background: #f97316;
+  transition: 0.3s;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cell {
+  height: 84px;
+  background: #374151;
+  border: 2px solid #4b5563;
+  border-radius: 10px;
+  color: white;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px;
+}
+
+.cell.selected {
+  border-color: #facc15;
+  box-shadow: 0 0 10px #facc15;
+}
+
+.cell.opened {
+  background: #111827;
+}
+
+.cell .num {
+  font-weight: bold;
+  color: #facc15;
+}
+
+.cell .memo {
+  font-size: 18px;
+}
+
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+button {
+  border: none;
+  border-radius: 10px;
+  padding: 10px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.dig { background: #f97316; color: white; }
+.search { background: #38bdf8; color: #082f49; }
+.memoBtn { background: #a78bfa; color: white; }
+.reset { background: #e5e7eb; color: #111827; width: 100%; margin-top: 10px; }
+
+.log {
+  background: #111827;
+  border-radius: 10px;
+  padding: 10px;
+  min-height: 120px;
+  line-height: 1.5;
+  font-size: 14px;
+}
+</style>
+</head>
+
+<body>
+<div class="game">
+  <h1>♨ 温泉発掘大作戦</h1>
+
+  <div class="status">
+    ターン：<span id="turn">1</span><br>
+    騒ぎゲージ：<span id="noise">0</span> / 100<br>
+    状態：<span id="alert">平常</span>
+    <div class="bar-wrap">
+      <div class="bar" id="bar"></div>
+    </div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="controls">
+    <button class="dig" onclick="dig()">掘削</button>
+    <button class="search" onclick="investigate()">調査</button>
+    <button class="memoBtn" onclick="cycleMemo()">メモ変更</button>
+  </div>
+
+  <div class="log" id="log">
+    マスを選んで「調査」か「掘削」をしてください。<br>
+    調査は曖昧、掘削は危険ですが方向付きヒントが出ます。
+  </div>
+
+  <button class="reset" onclick="startGame()">最初から</button>
+</div>
+
+<script>
+const grid = document.getElementById("grid");
+const log = document.getElementById("log");
+const turnEl = document.getElementById("turn");
+const noiseEl = document.getElementById("noise");
+const barEl = document.getElementById("bar");
+const alertEl = document.getElementById("alert");
+
+let cells = [];
+let selected = null;
+let turn = 1;
+let noise = 0;
+let gameOver = false;
+
+const memos = ["", "◎", "△", "×", "？"];
+
+const types = [
+  { type: "温泉", icon: "♨", hints: ["湯気", "湿気"], layers: ["温泉"] },
+
+  { type: "岩盤温泉", icon: "🪨", hints: ["岩盤", "湯気"], layers: ["岩盤", "岩盤", "温泉"] },
+  { type: "岩盤温泉", icon: "🪨", hints: ["岩盤", "湿気"], layers: ["岩盤", "岩盤", "温泉"] },
+
+  { type: "爆発岩", icon: "💥", hints: ["湯気", "異臭", "岩盤"], layers: ["爆発"] },
+  { type: "爆発岩", icon: "💥", hints: ["湯気", "異臭"], layers: ["爆発"] },
+  { type: "爆発岩", icon: "💥", hints: ["岩盤", "異臭"], layers: ["爆発"] },
+  { type: "爆発岩", icon: "💥", hints: ["湯気", "岩盤"], layers: ["爆発"] },
+
+  { type: "お邪魔キャラ", icon: "👤", hints: ["物音", "異臭"], layers: ["お邪魔"] },
+  { type: "お邪魔キャラ", icon: "👤", hints: ["物音"], layers: ["お邪魔"] },
+  { type: "お邪魔キャラ", icon: "👤", hints: ["物音", "湿気"], layers: ["お邪魔"] },
+  { type: "お邪魔キャラ", icon: "👤", hints: ["物音", "異臭"], layers: ["お邪魔"] },
+
+  { type: "地下水", icon: "💧", hints: ["湿気", "物音"], layers: ["地下水"] },
+  { type: "地下水", icon: "💧", hints: ["湿気"], layers: ["地下水"] },
+
+  { type: "道具箱", icon: "🧰", hints: ["物音"], layers: ["道具"] },
+  { type: "道具箱", icon: "🧰", hints: ["物音", "岩盤"], layers: ["道具"] },
+
+  { type: "空洞", icon: "⬜", hints: ["静寂"], layers: ["空洞"] },
+  { type: "空洞", icon: "⬜", hints: ["静寂"], layers: ["空洞"] },
+  { type: "空洞", icon: "⬜", hints: ["静寂"], layers: ["空洞"] },
+  { type: "空洞", icon: "⬜", hints: ["静寂"], layers: ["空洞"] },
+  { type: "空洞", icon: "⬜", hints: ["静寂"], layers: ["空洞"] }
+];
+
+function shuffle(arr) {
+  return arr.sort(() => Math.random() - 0.5);
+}
+
+function startGame() {
+  cells = shuffle(types.map((t, i) => ({
+    ...t,
+    id: i,
+    depth: 0,
+    opened: false,
+    memoIndex: 0,
+    knownHints: []
+  })));
+
+  selected = null;
+  turn = 1;
+  noise = 0;
+  gameOver = false;
+  log.innerHTML = "マスを選んで「調査」か「掘削」をしてください。<br>調査は曖昧、掘削は危険ですが方向付きヒントが出ます。";
+  render();
+}
+
+function render() {
+  grid.innerHTML = "";
+
+  cells.forEach((cell, i) => {
+    const btn = document.createElement("button");
+    btn.className = "cell";
+    if (selected === i) btn.classList.add("selected");
+    if (cell.opened) btn.classList.add("opened");
+
+    btn.innerHTML = `
+      <div class="num">${i + 1}</div>
+      <div class="memo">${memos[cell.memoIndex]}</div>
+      <div>${cell.opened ? cell.icon + " " + cell.type : "？？？"}</div>
+      <div>${cell.knownHints.join(" / ")}</div>
+    `;
+
+    btn.onclick = () => {
+      if (gameOver) return;
+      selected = i;
+      render();
+    };
+
+    grid.appendChild(btn);
+  });
+
+  turnEl.textContent = turn;
+  noiseEl.textContent = noise;
+  barEl.style.width = noise + "%";
+
+  if (noise >= 75) alertEl.textContent = "捜索中";
+  else if (noise >= 50) alertEl.textContent = "警戒中";
+  else if (noise >= 25) alertEl.textContent = "巡回開始";
+  else alertEl.textContent = "平常";
+}
+
+function addNoise(n) {
+  noise += n;
+  if (noise < 0) noise = 0;
+  if (noise > 100) noise = 100;
+
+  if (noise >= 100) {
+    gameOver = true;
+    log.innerHTML = "🚨 騒ぎゲージが最大になりました！<br>風紀委員に見つかってゲームオーバーです。";
+  }
+}
+
+function getNeighbors(index) {
+  const row = Math.floor(index / 5);
+  const col = index % 5;
+  const result = [];
+
+  const dirs = [
+    { name: "上", r: row - 1, c: col },
+    { name: "下", r: row + 1, c: col },
+    { name: "左", r: row, c: col - 1 },
+    { name: "右", r: row, c: col + 1 }
+  ];
+
+  dirs.forEach(d => {
+    if (d.r >= 0 && d.r < 4 && d.c >= 0 && d.c < 5) {
+      result.push({
+        dir: d.name,
+        index: d.r * 5 + d.c
+      });
+    }
+  });
+
+  return result;
+}
+
+function randomHint(cell) {
+  return cell.hints[Math.floor(Math.random() * cell.hints.length)];
+}
+
+function investigate() {
+  if (gameOver) return;
+  if (selected === null) {
+    log.innerHTML = "調査するマスを選んでください。";
+    return;
+  }
+
+  const targets = [selected, ...getNeighbors(selected).map(n => n.index)];
+  const targetIndex = targets[Math.floor(Math.random() * targets.length)];
+  const target = cells[targetIndex];
+  const hint = randomHint(target);
+
+  addNoise(3);
+  if (gameOver) return;
+
+  turn++;
+  log.innerHTML = `
+    🔎 ${selected + 1}番周辺を調査しました。<br>
+    「${hint}」の気配があります。<br>
+    ※ ${selected + 1}番自身か、上下左右のどこかです。
+  `;
+
+  render();
+}
+
+function dig() {
+  if (gameOver) return;
+  if (selected === null) {
+    log.innerHTML = "掘るマスを選んでください。";
+    return;
+  }
+
+  const cell = cells[selected];
+  const layer = cell.layers[cell.depth];
+
+  let message = "";
+  let noiseAdd = 10;
+
+  if (layer === "温泉") {
+    cell.opened = true;
+    gameOver = true;
+    message = `♨ ${selected + 1}番から温泉が湧き出しました！<br>発掘成功です！`;
+  }
+
+  else if (layer === "岩盤") {
+    cell.depth++;
+    noiseAdd = 10;
+    message = `🪨 ${selected + 1}番は硬い岩盤でした。<br>もう一度掘れば奥に進めそうです。`;
+  }
+
+  else if (layer === "爆発") {
+    cell.opened = true;
+    noiseAdd = 30;
+    message = `💥 ${selected + 1}番は爆発岩でした！<br>大きな音が響きました。`;
+  }
+
+  else if (layer === "お邪魔") {
+    cell.opened = true;
+    noiseAdd = 22;
+    message = `👤 ${selected + 1}番からお邪魔キャラが出現！<br>現場が騒がしくなりました。`;
+  }
+
+  else if (layer === "地下水") {
+    cell.opened = true;
+    noiseAdd = -8;
+    message = `💧 ${selected + 1}番から地下水が出ました。<br>音がごまかされ、騒ぎゲージが下がりました。`;
+  }
+
+  else if (layer === "道具") {
+    cell.opened = true;
+    noiseAdd = -12;
+    message = `🧰 ${selected + 1}番から道具箱を発見！<br>静音道具で騒ぎゲージが下がりました。`;
+  }
+
+  else if (layer === "空洞") {
+    cell.opened = true;
+    noiseAdd = 5;
+    message = `⬜ ${selected + 1}番は空洞でした。<br>何もありません。`;
+  }
+
+  if (!gameOver) {
+    const neighbors = getNeighbors(selected);
+    if (neighbors.length > 0) {
+      const n = neighbors[Math.floor(Math.random() * neighbors.length)];
+      const hint = randomHint(cells[n.index]);
+
+      cells[n.index].knownHints.push(hint);
+
+      message += `<br><br>さらに、${n.dir}から「${hint}」の気配がします。`;
+    }
+
+    addNoise(noiseAdd);
+  }
+
+  if (!gameOver) {
+    turn++;
+    log.innerHTML = message;
+  } else {
+    log.innerHTML = message;
+  }
+
+  render();
+}
+
+function cycleMemo() {
+  if (gameOver) return;
+  if (selected === null) {
+    log.innerHTML = "メモを付けるマスを選んでください。";
+    return;
+  }
+
+  cells[selected].memoIndex++;
+  if (cells[selected].memoIndex >= memos.length) {
+    cells[selected].memoIndex = 0;
+  }
+
+  render();
+}
+
+startGame();
+</script>
+</body>
+</html>
